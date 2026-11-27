@@ -3,3 +3,4 @@
 
 # Local development files
 src/bin/pause.rs
+src/bin/rodio.rs

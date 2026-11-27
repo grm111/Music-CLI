@@ -11,6 +11,7 @@ use std::io::Write;
 use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
+use std::write;
 use std::{fs::read_dir, io, path::PathBuf, time::Instant};
 use sysinfo::Signal::Continue;
 use sysinfo::{self, Process, System};
@@ -53,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let current_exe = std::env::current_exe().unwrap();
                 let project_dir = current_exe.parent().unwrap();
                 let audio_engine_path = project_dir.join("audio-engine.exe");
+
                 Command::new(audio_engine_path).spawn();
             }
         }
@@ -73,8 +75,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let found_music_dir = find_Music_dir(); // add an eprint for None
     let time = start.elapsed();
-    println!("Search took: {:?}", time);
-    println!("pulled directory {:?}", found_music_dir);
+    //println!("Search took: {:?}", time);
+    //println!("pulled directory {:?}", found_music_dir);
     let x = match found_music_dir {
         Some(a) => a,
         None => panic!(),
@@ -98,13 +100,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let normal_path = normal_search(&push_normal, &x).unwrap();
         search_pathbuf.push(normal_path);
     }
-    println!("cmd.get_matches() holds = {result:?}");
+    //println!("cmd.get_matches() holds = {result:?}");
 
     //fuzzy test
 
     let send_song: String = search_pathbuf.to_str().unwrap().to_owned();
 
-    write_all(send_song.as_bytes()).unwrap();
+    stream.write_all(send_song.as_bytes()).unwrap();
 
     //music_test(stripped_path);
     Ok(())

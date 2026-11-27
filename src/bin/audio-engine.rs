@@ -51,7 +51,10 @@ use std::{sync::mpsc, thread};
 use windows::Win32::NetworkManagement::Ndis::OID_FDDI_PATH_RING_LATENCY;
 use {interprocess::local_socket::prelude::*, std::io::prelude::*};
 
-use crate::Effects::{Reverb, Speed};
+use crate::{
+    Effects::{Reverb, Speed},
+    NextPrevious::Song,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Effects {
@@ -79,11 +82,12 @@ enum Menu {
     Pitch,
     Speed,
 }
-#[derive(Debug, PartialEq, Eq, Clone, Copy, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq, Clone, PartialOrd, Ord)]
 enum NextPrevious {
     Next,
     Previous,
     NoChange,
+    Song(PathBuf),
 }
 
 struct BlockFeed {
@@ -149,17 +153,18 @@ pub const REVERB_DAMPENING: [f32; 11] = [
 ];
 
 fn main() {
-    println!("hi from main in audio engine via println!");
+    //println!("hi from main in audio engine via println!");
 
     let mut default_current_speed_idx = SPEED.iter().position(|x| *x == 1.0);
     let mut default_current_pitch_idx = PITCH.iter().position(|x| *x == 1.0);
     let mut default_current_reverb_idx = REVERB_WET.iter().position(|x| *x == 0.0);
     let (tx, rx) = mpsc::channel::<EffectChange>();
     let (send_nxt_prv, receive_nxt_prv) = mpsc::channel::<NextPrevious>();
+    let other_send_nxt_prv = send_nxt_prv.clone();
     let mut b = NextPrevious::NoChange;
     if let Ok(adj_song) = receive_nxt_prv.try_recv() {
         b = adj_song;
-        println!("the value of b from receive_nxt_prv.try_recv() = {b:?}");
+        //println!("the value of b from receive_nxt_prv.try_recv() = {b:?}");
     }
 
     //=======================================================================================================================================================//
@@ -175,11 +180,11 @@ fn main() {
                 let new_speed_idx = default_current_speed_idx.unwrap() + 1;
                 let new_speed = SPEED[new_speed_idx];
                 default_current_speed_idx = Some(new_speed_idx);
-                println!("{default_current_speed_idx:?}");
+                //println!("{default_current_speed_idx:?}");
                 let mut v = SPEEDHOLDER.lock().unwrap();
 
                 *v = new_speed;
-                println!("the value of v is now {:?}", v);
+                //println!("the value of v is now {:?}", v);
                 drop(v);
             } else if recvd_effct_chng.direction == EffectsUpDown::Down
                 && default_current_speed_idx != Some(0)
@@ -188,10 +193,10 @@ fn main() {
                 let new_speed_idx = default_current_speed_idx.unwrap() - 1;
                 let new_speed = SPEED[new_speed_idx];
                 default_current_speed_idx = Some(new_speed_idx);
-                println!("{default_current_speed_idx:?}");
+                //println!("{default_current_speed_idx:?}");
                 let mut v = SPEEDHOLDER.lock().unwrap();
                 *v = new_speed;
-                println!("the value of v is now {v:?}");
+                //println!("the value of v is now {v:?}");
                 drop(v);
             } else if recvd_effct_chng.direction == EffectsUpDown::Up
                 && default_current_pitch_idx != Some(10)
@@ -202,7 +207,7 @@ fn main() {
                 default_current_pitch_idx = Some(new_pitch_idx);
                 let mut v = PITCHHOLDER.lock().unwrap();
                 *v = new_pitch;
-                println!("the value of pitch is now {v:?}");
+                //println!("the value of pitch is now {v:?}");
                 drop(v);
             } else if recvd_effct_chng.direction == EffectsUpDown::Down
                 && default_current_pitch_idx != Some(0)
@@ -213,7 +218,7 @@ fn main() {
                 default_current_pitch_idx = Some(new_pitch_idx);
                 let mut v = PITCHHOLDER.lock().unwrap();
                 *v = new_pitch;
-                println!("the value of pitch is now {v:?}");
+                //println!("the value of pitch is now {v:?}");
                 drop(v);
             } else if recvd_effct_chng.direction == EffectsUpDown::Up
                 && default_current_reverb_idx != Some(10)
@@ -378,7 +383,7 @@ fn main() {
                             menu = target;
 
                             println!("{:?}", menu);
-                            println!("active effect is {active_effect:?}");
+                            //println!("active effect is {active_effect:?}");
                         }
                     }
                     // end of next_menu first block
@@ -389,10 +394,10 @@ fn main() {
                                 effect: menu, // switch this back to active_effect if you need to reset changes
                                 direction: EffectsUpDown::Up,
                             });
-                            println!("Up");
+                            //println!("Up");
                         }
                         if event.id == down_key.id() {
-                            println!("Down");
+                            // println!("Down");
                             tx.send(EffectChange {
                                 effect: menu, // switch this back to active_effect if you need to reset changes
                                 direction: EffectsUpDown::Down,
@@ -405,12 +410,12 @@ fn main() {
                         let toggle = PLAYPAUSE.store(togglee, Relaxed);
                     }
                     if event.id == back.id() {
-                        send_nxt_prv.send(NextPrevious::Previous);
-                        println!("we are sending backwards");
+                        other_send_nxt_prv.send(NextPrevious::Previous);
+                        //println!("we are sending backwards");
                     }
                     if event.id == forward.id() {
-                        send_nxt_prv.send(NextPrevious::Next);
-                        println!("we are sending fowards");
+                        other_send_nxt_prv.send(NextPrevious::Next);
+                        //println!("we are sending fowards");
                     }
                 } // the end of the while let message loop
             } // end of while let loop
@@ -418,78 +423,91 @@ fn main() {
     });
     // End of HotKey thread
     //====================================================================================================================================================//
-    let name = "audio-engine".to_ns_name::<GenericNamespaced>().unwrap();
-    let ipc_listener = match ListenerOptions::new().name(name).create_sync() {
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-            eprint!("listener not working");
-            return;
+
+    let music_controller = std::thread::spawn(move || {
+        let music_directory = music_cli::find_Music_dir().unwrap();
+
+        let mut songs = vec![];
+
+        let c = music_directory.to_owned();
+        for entry in c.read_dir().unwrap() {
+            let entry = entry.unwrap();
+            songs.push(entry.path());
         }
-        x => x.unwrap(),
-    };
-
-    for mut ipc_connection in ipc_listener.incoming() {
-        let mut string_slate = String::with_capacity(200);
-        let mut song_buf = PathBuf::new();
-
-        let mut conn_result = ipc_connection.unwrap();
-        conn_result.read_to_string(&mut string_slate);
-        println!("string_slate holds {string_slate:?}");
-        song_buf.push(&string_slate.to_owned());
-        println!("song_buf holds {song_buf:?}");
-        if song_buf == string_slate {
-            let music_pass = song_buf.to_owned();
-            let (send_song, receive_song): (Sender<PathBuf>, Receiver<PathBuf>) = mpsc::channel();
-
+        let songs_len = songs.len();
+        let mut current_position: Option<usize> = None;
+        while let Ok(song_in_controller) = receive_nxt_prv.recv() {
             let generation = GENERATION.fetch_add(1, Relaxed) + 1;
-            send_song.send(music_pass);
+            //println!("songs_len = {songs_len:?}");
+            let path_ref = match song_in_controller {
+                NextPrevious::Song(path) => {
+                    current_position = songs.iter().position(|x| x == &path);
+                    songs.get(current_position.unwrap())
+                }
+                NextPrevious::Next => {
+                    //println!("current_position = {current_position:?}");
+                    if current_position.unwrap() < songs_len - 1 {
+                        current_position = Some(current_position.unwrap() + 1usize)
+                    };
 
-            let song_adj_path = PathBuf::new();
+                    songs.get(current_position.unwrap())
+                }
+                NextPrevious::Previous => {
+                    if current_position.unwrap() > 0usize {
+                        current_position = Some(current_position.unwrap() - 1usize)
+                    };
+                    songs.get(current_position.unwrap())
+                }
+                NextPrevious::NoChange => songs.get(current_position.unwrap() + 0),
+            };
+            if let Some(aaa) = path_ref {
+                let path_clone = aaa.clone();
+                std::thread::spawn(move || music_test(&path_clone, generation));
+            }
+        } // end of while let recv loop
+    }); // end of music_controller thread
 
-            let music_controller = std::thread::spawn(move || {
-                while let Ok(song_in_controller) = receive_song.try_recv() {
-                    println!("before music_test() inside music_controller thread");
+    let name = "audio-engine".to_ns_name::<GenericNamespaced>().unwrap();
 
-                    let hopefully_plays = music_test(song_in_controller, generation); // hanging here at music_test()
-                    thread::sleep(Duration::from_secs(2));
+    let (ipc_sender, ipc_receiver): (Sender<PathBuf>, Receiver<PathBuf>) = mpsc::channel();
 
-                    println!("after music_test() inside music_controller thread");
+    let ipc_server_thread = std::thread::spawn(move || {
+        let ipc_listener = match ListenerOptions::new().name(name).create_sync() {
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                eprint!("listener not working");
+                return;
+            }
+            x => x.unwrap(),
+        };
+        for mut ipc_connection in ipc_listener.incoming() {
+            let mut conn_result = ipc_connection.unwrap();
+            let mut string_slate = String::with_capacity(200);
+            let mut song_buf = PathBuf::new();
+            conn_result.read_to_string(&mut string_slate);
+            //println!("string_slate holds {string_slate:?}");
+            song_buf.push(string_slate);
 
-                    let mut currently_playing_song = hopefully_plays.0.unwrap();
-                    let music_directory = music_cli::find_Music_dir().unwrap();
-                    let mut current_position = music_directory
-                        .iter()
-                        .position(|x| x == &currently_playing_song);
-                    let mut songs = vec![];
-                    let c = music_directory.to_owned();
-                    for entry in c.read_dir().unwrap() {
-                        let entry = entry.unwrap();
-                        songs.push(entry.path());
-                    }
-                    if b == NextPrevious::Next && current_position.unwrap() < songs.len() {
-                        current_position.unwrap() + 1;
-                        println!("we are reaching the b == NextPrevious up block");
-                    } else if b == NextPrevious::Previous && current_position.unwrap() > 0 {
-                        current_position.unwrap() - 1;
-                        println!("we are reaching the b == NextPrevious downward block");
-                    }
+            ipc_sender.send(song_buf);
+        }
+    });
 
-                    let mut changed_song = songs[current_position.unwrap()].clone();
-                    let send_adj_song = changed_song.to_str().unwrap().to_owned();
+    // end of ipc server
 
-                    //send_song.send(changed_song);
+    let mut music_path = PathBuf::new();
+    while let Ok(received_path) = ipc_receiver.recv() {
+        send_nxt_prv.send(Song(received_path));
+    }
 
-                    ipc_connection
-                        .unwrap()
-                        .write(send_adj_song.as_bytes())
-                        .unwrap();
-                } // end of while let try_recv loop
-            }); // end of music_controller thread
-        } // end of if song_buf == string_slate
-    } // end of conn listener IPC server loop
+    let song_adj_path = PathBuf::new();
+
+    read_effects.join();
+    ipc_server_thread.join();
+    music_controller.join();
+    //println!("end of MAIN");
 } // MAIN ENDS
 
-fn music_test(song_location: PathBuf, generation: u64) -> (Option<PathBuf>, io::Result<()>) {
-    println!("Entered Music Test");
+fn music_test(song_location: &PathBuf, generation: u64) -> (Option<PathBuf>, io::Result<()>) {
+    //println!("Entered Music Test");
 
     let custom_error = Error::from(ErrorKind::UnexpectedEof);
     let music_dir = song_location.parent().ok_or(custom_error).unwrap();
@@ -502,7 +520,7 @@ fn music_test(song_location: PathBuf, generation: u64) -> (Option<PathBuf>, io::
         .collect();
     let start = all_songs
         .iter()
-        .position(|p| p == &song_location)
+        .position(|p| p == song_location)
         .unwrap_or(0); //AI
     let send = all_songs.split_off(start);
     let mut current_song = PathBuf::new();

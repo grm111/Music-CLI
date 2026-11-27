@@ -18,3 +18,7 @@ rubberband = "0.1.5"
 sysinfo = "0.40.1"
 walkdir = "2.5.0"
 windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[[bin]]
+name = "msc"
+path = "src/main.rs"
