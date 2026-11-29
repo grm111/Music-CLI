@@ -14,10 +14,13 @@ use rodio::DeviceSinkBuilder;
 use rodio::{Decoder, Source, buffer::SamplesBuffer};
 use rubberband::Options;
 use rubberband::Stretcher;
-use std::rc;
 use std::{
+    any::Any,
     fs::File,
-    sync::mpsc::{Receiver, Sender, sync_channel},
+    sync::{
+        atomic::AtomicUsize,
+        mpsc::{Receiver, Sender, sync_channel},
+    },
     vec,
 };
 use std::{
@@ -47,6 +50,7 @@ use std::{
     num::NonZeroU32,
     sync::{Arc, Mutex},
 };
+use std::{rc, sync::atomic::AtomicI64};
 use std::{sync::mpsc, thread};
 use windows::Win32::NetworkManagement::Ndis::OID_FDDI_PATH_RING_LATENCY;
 use {interprocess::local_socket::prelude::*, std::io::prelude::*};
@@ -127,6 +131,7 @@ static PITCHHOLDER: Mutex<f64> = Mutex::new(1.0);
 static REVERBHOLDER: Mutex<[f32; 4]> = Mutex::new([0.0, 1.0, 0.0, 0.0]);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static PLAYPAUSE: AtomicBool = AtomicBool::new(false);
+static POSITION_HOLDER: AtomicUsize = AtomicUsize::new(0);
 
 pub const SPEED: [f64; 11] = [
     1.50, 1.40, 1.30, 1.20, 1.10, 1.00, 0.90, 0.80, 0.70, 0.60, 0.50,
@@ -435,30 +440,32 @@ fn main() {
             songs.push(entry.path());
         }
         let songs_len = songs.len();
-        let mut current_position: Option<usize> = None;
+        let mut position: Option<usize> = Some(0);
         while let Ok(song_in_controller) = receive_nxt_prv.recv() {
             let generation = GENERATION.fetch_add(1, Relaxed) + 1;
-            //println!("songs_len = {songs_len:?}");
+            position = Some(POSITION_HOLDER.load(Relaxed));
+
             let path_ref = match song_in_controller {
                 NextPrevious::Song(path) => {
-                    current_position = songs.iter().position(|x| x == &path);
-                    songs.get(current_position.unwrap())
+                    position = songs.iter().position(|x| *x == path);
+                    songs.get(position.unwrap())
                 }
-                NextPrevious::Next => {
-                    //println!("current_position = {current_position:?}");
-                    if current_position.unwrap() < songs_len - 1 {
-                        current_position = Some(current_position.unwrap() + 1usize)
-                    };
 
-                    songs.get(current_position.unwrap())
+                NextPrevious::Next => {
+                    if position.unwrap() < songs_len - 1 {
+                        position = Some(POSITION_HOLDER.load(Relaxed) + 1usize);
+                        POSITION_HOLDER.fetch_add(1, Relaxed);
+                    };
+                    println!("position = {position:?}");
+                    songs.get(position.unwrap())
                 }
                 NextPrevious::Previous => {
-                    if current_position.unwrap() > 0usize {
-                        current_position = Some(current_position.unwrap() - 1usize)
+                    if position.unwrap() > 0usize {
+                        position = Some(POSITION_HOLDER.load(Relaxed) - 1usize)
                     };
-                    songs.get(current_position.unwrap())
+                    songs.get(position.unwrap())
                 }
-                NextPrevious::NoChange => songs.get(current_position.unwrap() + 0),
+                NextPrevious::NoChange => songs.get(position.unwrap() + 0),
             };
             if let Some(aaa) = path_ref {
                 let path_clone = aaa.clone();
@@ -507,8 +514,6 @@ fn main() {
 } // MAIN ENDS
 
 fn music_test(song_location: &PathBuf, generation: u64) -> (Option<PathBuf>, io::Result<()>) {
-    //println!("Entered Music Test");
-
     let custom_error = Error::from(ErrorKind::UnexpectedEof);
     let music_dir = song_location.parent().ok_or(custom_error).unwrap();
     let mut all_songs: Vec<PathBuf> = read_dir(music_dir)
@@ -518,19 +523,28 @@ fn music_test(song_location: &PathBuf, generation: u64) -> (Option<PathBuf>, io:
             Some(path)
         })
         .collect();
+    let all_songs_clone = all_songs.clone();
+
     let start = all_songs
         .iter()
         .position(|p| p == song_location)
-        .unwrap_or(0); //AI
+        .unwrap_or(0);
+
     let send = all_songs.split_off(start);
     let mut current_song = PathBuf::new();
-    for sonnit in send {
+    for sonnit in &send {
         if generation != GENERATION.load(Relaxed) {
             return (None, Ok(()));
         }
-        // Beginning of for loop for sonnit in send
+
         current_song.clear();
         current_song.push(&sonnit);
+
+        let pos = all_songs_clone.iter().position(|x| x == sonnit);
+
+        POSITION_HOLDER.store(pos.unwrap(), Relaxed);
+
+        // Beginning of for loop for sonnit in send
 
         let fle = File::open(sonnit).unwrap();
         let len = fle.metadata().unwrap().len();
